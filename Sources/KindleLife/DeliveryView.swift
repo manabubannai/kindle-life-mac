@@ -6,7 +6,7 @@ import KindleLifeCore
 struct DeliveryView: View {
     @EnvironmentObject var state: AppState
     @AppStorage("sheetURL") private var sheetURL = ""
-    @State private var bridgeURLField = ""
+    @State private var bridgeCodeField = ""
     @State private var loaded = false
 
     var body: some View {
@@ -16,26 +16,23 @@ struct DeliveryView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("シート連携（Webアプリ）") {
-                TextField("WebアプリのURL", text: $bridgeURLField,
-                          prompt: Text("https://script.google.com/macros/s/…/exec"))
+            Section("シート連携") {
+                TextField("連携コード", text: $bridgeCodeField,
+                          prompt: Text("KL1.…（シートのメニュー「📱 Macアプリ連携」で表示）"))
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("接続") {
-                        state.bridgeURL = bridgeURLField
+                        state.bridgeCode = bridgeCodeField
                         Task { await state.connectBridge() }
                     }
-                    .disabled(bridgeURLField.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(bridgeCodeField.trimmingCharacters(in: .whitespaces).isEmpty)
                     if !state.bridgeStatus.isEmpty {
                         Text(state.bridgeStatus)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text("""
-                URLの取得: シートのメニュー「Kindle Life → 📱 Macアプリ連携」。
-                まだデプロイしていない場合は、シートの「拡張機能 → Apps Script → デプロイ → 新しいデプロイ → 種類: ウェブアプリ（自分として実行 / 全員）」で一度だけデプロイし、表示されたURLをここに貼ります。
-                """)
+                Text("シートのメニュー「Kindle Life → 📱 Macアプリ連携」を1回実行すると連携コードが表示されるので、それをここに貼るだけです。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -57,8 +54,8 @@ struct DeliveryView: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            bridgeURLField = state.bridgeURL
-            if !state.bridgeURL.isEmpty, state.bridgeStatus.isEmpty {
+            bridgeCodeField = state.bridgeCode
+            if !state.bridgeCode.isEmpty, state.bridgeStatus.isEmpty {
                 Task { await state.connectBridge() }
             }
         }

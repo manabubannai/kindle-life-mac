@@ -57,42 +57,31 @@ final class AppState: ObservableObject {
         }
     }
 
-    // GASブリッジ（配信シート連携）
+    // シート連携（連携コード = GASが作る連携フォームへの投稿情報）
     @Published var bridgeStatus: String = ""
 
-    var bridgeURL: String {
-        get { UserDefaults.standard.string(forKey: "bridgeURL") ?? "" }
+    var bridgeCode: String {
+        get { UserDefaults.standard.string(forKey: "bridgeCode") ?? "" }
         set {
-            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "bridgeURL")
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "bridgeCode")
             objectWillChange.send()
         }
     }
 
-    /// ブリッジの合言葉。初回に生成してGAS側へ登録する。
-    /// （送信先は本人のKindleに限定されるため、Keychainでなく設定に保存で足りる）
-    var bridgeToken: String {
-        if let t = UserDefaults.standard.string(forKey: "bridgeToken"), !t.isEmpty { return t }
-        let bytes = (0..<24).map { _ in UInt8.random(in: 0...255) }
-        let t = bytes.map { String(format: "%02x", $0) }.joined()
-        UserDefaults.standard.set(t, forKey: "bridgeToken")
-        return t
+    func makeBridge() -> FormBridge? {
+        FormBridge(code: bridgeCode)
     }
 
-    func makeBridge() -> BridgeClient? {
-        BridgeClient(urlString: bridgeURL, token: bridgeToken)
-    }
-
-    /// URL保存時: トークン登録(init) → 疎通確認(ping)
+    /// 連携コード保存時の疎通確認
     func connectBridge() async {
         guard let bridge = makeBridge() else {
-            bridgeStatus = bridgeURL.isEmpty ? "" : "URLが正しくありません（https://script.google.com/… を貼ってください）"
+            bridgeStatus = bridgeCode.isEmpty ? "" : "連携コードの形式が正しくありません（KL1. で始まるコードを貼ってください）"
             return
         }
-        bridgeStatus = "接続中…"
+        bridgeStatus = "確認中…"
         do {
-            try await bridge.initialize()
-            let version = try await bridge.ping()
-            bridgeStatus = "✅ 連携済み（シート側 v\(version)）"
+            try await bridge.ping()
+            bridgeStatus = "✅ 連携しました（「Kindleに送って」タスクが実送信になります）"
         } catch {
             bridgeStatus = "❌ " + ((error as? LocalizedError)?.errorDescription ?? "\(error)")
         }

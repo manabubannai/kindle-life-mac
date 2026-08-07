@@ -82,7 +82,7 @@ public final class TaskEngine {
 
     /// pending のタスクを直列に実行する。返り値は (成功数, 失敗数)
     @discardableResult
-    public func runPending(client: AIClient, bridge: BridgeClient?) async -> (done: Int, failed: Int) {
+    public func runPending(client: AIClient, bridge: FormBridge?) async -> (done: Int, failed: Int) {
         var done = 0
         var failed = 0
         guard let ids = try? store.pendingTaskIds(), !ids.isEmpty else { return (0, 0) }
@@ -127,17 +127,18 @@ public final class TaskEngine {
         case failure(String)
     }
 
-    private func execute(_ action: SendAction, bridge: BridgeClient?) async -> ActionResult {
+    private func execute(_ action: SendAction, bridge: FormBridge?) async -> ActionResult {
         guard !action.url.isEmpty else {
             let reason = action.reason.isEmpty ? "" : "（\(action.reason)）"
             return .failure("送りたい記事のURLを特定できませんでした\(reason)。メモにURLやより詳しい記事名を書くと成功しやすくなります。")
         }
         guard let bridge else {
-            return .failure("Kindleへの送信には、GAS版Kindle Life（シート）との連携が必要です。「配信」タブでWebアプリURLを設定してください。\n送ろうとした記事: \(action.url)")
+            return .failure("Kindleへの送信には、シート（Kindle Life）との連携が必要です。「配信」タブで連携コードを設定してください。\n送ろうとした記事: \(action.url)")
         }
         do {
-            let title = try await bridge.sendUrl(action.url, title: action.title)
-            return .success("📕 Kindleへ送信しました: \(title)\n\(action.url)\n（数分以内にKindleライブラリに届きます）")
+            try await bridge.sendUrl(action.url, title: action.title)
+            let name = action.title.isEmpty ? action.url : action.title
+            return .success("📕 Kindleへ送信しました: \(name)\n\(action.url)\n（あなたのGoogleアカウントが記事を取得して送ります。数分以内にライブラリへ届きます。失敗時はメールで通知されます）")
         } catch {
             let msg = (error as? LocalizedError)?.errorDescription ?? "\(error)"
             return .failure("Kindleへの送信に失敗しました: \(msg)\n記事: \(action.url)")

@@ -106,7 +106,10 @@ public struct AIClient {
             throw AIError.badResponse(String(data: data, encoding: .utf8) ?? "")
         }
         let text = parts.compactMap { $0["text"] as? String }.joined()
-        guard !text.isEmpty else { throw AIError.badResponse("empty candidates") }
+        guard !text.isEmpty else {
+            // 原因調査のため応答の生データを添える（finishReason等が読める）
+            throw AIError.badResponse("応答にテキストがありません: " + (String(data: data, encoding: .utf8) ?? "").prefix(500))
+        }
         return text
     }
 
