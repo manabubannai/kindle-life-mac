@@ -21,5 +21,10 @@ if [[ -f "Resources/AppIcon.icns" ]]; then
     cp "Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
 
+# 署名: IDENTITY指定 > Developer ID自動検出 > ad-hoc
+if [[ -z "${IDENTITY:-}" ]]; then
+    IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+fi
 codesign --force --options runtime --sign "${IDENTITY:--}" "$APP"
+codesign -dv "$APP" 2>&1 | grep "Authority=" | head -1 || true
 echo "完成: $APP"

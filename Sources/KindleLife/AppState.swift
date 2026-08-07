@@ -86,8 +86,14 @@ final class AppState: ObservableObject {
         startFolderWatcher()
         requestNotificationPermission()
 
-        // 起動時: マウント済みKindle・監視フォルダの取りこぼしを拾う
-        Task { await self.autoSync(reason: "起動時チェック") }
+        // 起動時: 取り残しタスクを復旧 → マウント済みKindle・監視フォルダの取りこぼしを拾う → 待機中を実行
+        try? store.recoverStuckTasks()
+        Task {
+            await self.autoSync(reason: "起動時チェック")
+            if self.autoExecute {
+                await self.runPendingTasks()
+            }
+        }
     }
 
     func reload() {
@@ -160,6 +166,11 @@ final class AppState: ObservableObject {
         statusMessage = "AIタスクを実行中…（\(pending.count)件）"
         reload()
         let client = makeClient()
+        defer { isRunningTasks = false }
+        guard !client.apiKey.isEmpty else {
+            statusMessage = "タスク\(pending.count)件が待機中（APIキーを読み取れませんでした。ダイアログで「常に許可」を押すか、設定でキーを貼り直してください）"
+            return
+        }
         let result = await engine.runPending(client: client)
         isRunningTasks = false
         reload()

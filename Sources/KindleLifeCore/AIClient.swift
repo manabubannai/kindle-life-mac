@@ -14,7 +14,8 @@ public enum AIProviderKind: String, CaseIterable, Identifiable {
 
     public var defaultModel: String {
         switch self {
-        case .gemini: return "gemini-2.5-flash"
+        // "-latest" エイリアス = 常に最新の安定版を指す（固有IDは廃止で404になるため使わない）
+        case .gemini: return "gemini-flash-latest"
         case .claude: return "claude-sonnet-5"
         }
     }

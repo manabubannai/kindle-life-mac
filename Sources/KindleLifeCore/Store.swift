@@ -317,6 +317,13 @@ public final class Store {
         }
     }
 
+    /// 前回終了時に「実行中」のまま取り残されたタスクを待機中に戻す（起動時の復旧用）
+    public func recoverStuckTasks() throws {
+        try queue.sync {
+            try run("UPDATE tasks SET status='pending' WHERE status='running'", [])
+        }
+    }
+
     public func resetTask(_ id: Int64) throws {
         try queue.sync {
             try run("UPDATE tasks SET status='pending', result=NULL, error=NULL WHERE id=?", [.int(id)])

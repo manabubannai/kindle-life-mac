@@ -99,10 +99,28 @@ struct WallView: View {
     }
 }
 
+/// 日付表示はシステムの暦設定（仏暦等）に影響されないよう、西暦で固定する
+let klDateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.calendar = Calendar(identifier: .gregorian)
+    f.locale = Locale(identifier: "ja_JP")
+    f.dateFormat = "yyyy/M/d"
+    return f
+}()
+
+let klDateTimeFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.calendar = Calendar(identifier: .gregorian)
+    f.locale = Locale(identifier: "ja_JP")
+    f.dateFormat = "M/d HH:mm"
+    return f
+}()
+
 struct HighlightCard: View {
     var highlight: Highlight
     var showBook: Bool
     var taskKeyword: String
+    @State private var expanded = false
 
     private var isTask: Bool {
         highlight.noteContent?.contains(taskKeyword) == true
@@ -112,10 +130,17 @@ struct HighlightCard: View {
         highlight.noteContent?.isEmpty == false
     }
 
+    /// 表示上限を超えていそうな長文か（1行おおよそ25字換算のラフ判定）
+    private var mayTruncate: Bool {
+        let limit = hasNote ? 6 : 10
+        return highlight.content.count > limit * 25
+            || highlight.content.components(separatedBy: "\n").count > limit
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(highlight.addedAt, format: .dateTime.year().month().day())
+                Text(klDateFormatter.string(from: highlight.addedAt))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -151,7 +176,18 @@ struct HighlightCard: View {
                 .font(hasNote ? .callout : .body)
                 .foregroundStyle(hasNote ? .secondary : .primary)
                 .textSelection(.enabled)
-                .lineLimit(hasNote ? 6 : 10)
+                .lineLimit(expanded ? nil : (hasNote ? 6 : 10))
+
+            if mayTruncate {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+                } label: {
+                    Label(expanded ? "たたむ" : "続きを読む",
+                          systemImage: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
 
             if showBook {
                 Text(highlight.bookTitle)

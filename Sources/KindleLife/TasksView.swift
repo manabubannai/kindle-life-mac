@@ -59,7 +59,7 @@ struct TaskCard: View {
                     .lineLimit(1)
                 Spacer()
                 if let d = task.executedAt {
-                    Text(d, format: .dateTime.month().day().hour().minute())
+                    Text(klDateTimeFormatter.string(from: d))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
