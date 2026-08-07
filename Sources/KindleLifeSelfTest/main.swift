@@ -1,0 +1,177 @@
+// パーサ・統合・ストアの自己検証。
+//   swift run KindleLifeSelfTest                      # 合成フィクスチャで検証
+//   REAL_CLIPPINGS=<path> swift run KindleLifeSelfTest # 実ファイルでも煙テスト
+// 失敗があれば非0で終了する。
+import Foundation
+import KindleLifeCore
+
+var failures = 0
+
+func check(_ cond: Bool, _ label: String) {
+    if cond {
+        print("  ok: \(label)")
+    } else {
+        failures += 1
+        print("  FAIL: \(label)")
+    }
+}
+
+func check<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
+    if actual == expected {
+        print("  ok: \(label)")
+    } else {
+        failures += 1
+        print("  FAIL: \(label) — got \(actual), want \(expected)")
+    }
+}
+
+// 実ファイルと同じ形式の合成フィクスチャ（BOM付きタイトル・CRLF・英語メタ行・メモの編集途中版）
+let fixture = [
+    "\u{FEFF}サンプルの本 (山田 太郎)\r",
+    "- Your Highlight on page 7 | Location 43-45 | Added on Friday, April 10, 2026 5:34:21 PM\r",
+    "\r",
+    "これはハイライトされた本文です。\r",
+    "==========\r",
+    "\u{FEFF}サンプルの本 (山田 太郎)\r",
+    "- Your Note on page 7 | Location 43 | Added on Friday, April 10, 2026 5:34:24 PM\r",
+    "\r",
+    "この件を調べる、タ\r",
+    "==========\r",
+    "\u{FEFF}サンプルの本 (山田 太郎)\r",
+    "- Your Note on page 7 | Location 43 | Added on Friday, April 10, 2026 5:34:30 PM\r",
+    "\r",
+    "この件を調べる、タスク-> アイデア帳\r",
+    "==========\r",
+    "\u{FEFF}Gmail - メルマガ「Future Report」Vol.773 (Unknown)\r",
+    "- Your Highlight on Location 100-102 | Added on Saturday, April 11, 2026 9:00:00 AM\r",
+    "\r",
+    "メルマガのハイライト。\r",
+    "==========\r",
+    "\u{FEFF}日本語FWの本 (著者 名)\r",
+    "- ハイライト | 位置No. 200-210 | 作成日: 2026年4月12日日曜日 17:34:21\r",
+    "\r",
+    "日本語ファームウェアの形式。\r",
+    "==========\r",
+    "\u{FEFF}サンプルの本 (山田 太郎)\r",
+    "- Your Bookmark on page 9 | Location 60 | Added on Friday, April 10, 2026 6:00:00 PM\r",
+    "\r",
+    "==========\r"
+].joined(separator: "\n")
+
+print("[1] パーサ基本")
+let raw = ClippingsParser.parse(fixture)
+check(raw.count, 6, "エントリ数（highlight3 + note2 + bookmark1）")
+let first = raw[0]
+check(first.bookTitle, "サンプルの本", "タイトル（BOM除去）")
+check(first.author, "山田 太郎", "著者")
+check(first.kind, .highlight, "種別")
+check(first.page, "7", "ページ")
+check(first.locStart, 43, "位置start")
+check(first.locEnd, 45, "位置end")
+check(first.content, "これはハイライトされた本文です。", "本文")
+let comps = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute], from: first.addedAt)
+check(comps.year, 2026, "年")
+check(comps.month, 4, "月")
+check(comps.day, 10, "日")
+check(comps.hour, 17, "時（PM変換）")
+
+print("[2] 日本語ファームウェア")
+let ja = raw.first { $0.bookTitle == "日本語FWの本" }
+check(ja != nil, "日本語メタ行を解釈")
+check(ja?.locStart, 200, "位置No.")
+check(Calendar(identifier: .gregorian).component(.hour, from: ja?.addedAt ?? .distantPast), 17, "作成日の時刻")
+
+print("[3] Unknown著者はnil")
+let gmail = raw.first { $0.bookTitle.hasPrefix("Gmail") }
+check(gmail != nil && gmail?.author == nil, "author=nil")
+check(gmail?.locStart, 100, "Locationのみのメタ行")
+
+print("[4] 統合（メモのドラフト潰し・紐付け）")
+let c = Consolidator.consolidate(raw)
+let notes = c.notes.filter { $0.bookTitle == "サンプルの本" }
+check(notes.count, 1, "同一位置のメモは最新1件だけ")
+check(notes.first?.content, "この件を調べる、タスク-> アイデア帳", "最終版の本文")
+let h = c.highlights.first { $0.bookTitle == "サンプルの本" }
+check(notes.first?.highlightHash, h?.hash, "位置43を含むハイライトに紐付く")
+check(c.highlights.count, 3, "ブックマークは含まれない")
+
+print("[5] ハイライトの包含統合")
+let supText = [
+    "\u{FEFF}本A (X)\r",
+    "- Your Highlight on Location 10-11 | Added on Friday, April 10, 2026 1:00:00 PM\r",
+    "\r",
+    "短いハイライト\r",
+    "==========\r",
+    "\u{FEFF}本A (X)\r",
+    "- Your Highlight on Location 10-14 | Added on Friday, April 10, 2026 1:01:00 PM\r",
+    "\r",
+    "短いハイライトを広げた長い版\r",
+    "==========\r"
+].joined(separator: "\n")
+let sup = Consolidator.consolidate(ClippingsParser.parse(supText))
+check(sup.highlights.count, 1, "範囲重複+包含は1件に統合")
+check(sup.highlights.first?.content, "短いハイライトを広げた長い版", "長い方が残る")
+
+print("[6] ストア（差分投入・タスク検出）")
+let tmp = FileManager.default.temporaryDirectory
+    .appendingPathComponent("kltest-\(UUID().uuidString).db").path
+defer { try? FileManager.default.removeItem(atPath: tmp) }
+do {
+    let store = try Store(path: tmp)
+    let stats = try store.ingest(c, taskKeyword: "タスク")
+    check(stats.newHighlights, 3, "新規ハイライト数")
+    check(stats.newTasks, 1, "タスク検出数")
+    let stats2 = try store.ingest(c, taskKeyword: "タスク")
+    check(stats2.newHighlights, 0, "再取り込みで差分ゼロ（ハイライト）")
+    check(stats2.newTasks, 0, "再取り込みで差分ゼロ（タスク）")
+    let tasks = try store.tasks()
+    check(tasks.count, 1, "タスク行")
+    check(tasks.first?.status, .pending, "初期状態pending")
+    check(tasks.first?.highlightContent, "これはハイライトされた本文です。", "タスクにハイライト本文が付く")
+    check(try store.books().count, 3, "書籍数")
+} catch {
+    failures += 1
+    print("  FAIL: ストア検証で例外 \(error)")
+}
+
+if let path = ProcessInfo.processInfo.environment["REAL_CLIPPINGS"] {
+    print("[7] 実ファイル煙テスト: \(path)")
+    do {
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        let rawR = ClippingsParser.parse(text)
+        check(rawR.count > 100, "生エントリ100件超（\(rawR.count)件）")
+        let cR = Consolidator.consolidate(rawR)
+        var keys = Set<String>()
+        var dup = 0
+        for n in cR.notes {
+            let k = n.bookTitle + "|" + n.positionKey
+            if keys.contains(k) { dup += 1 }
+            keys.insert(k)
+        }
+        check(dup, 0, "メモの位置キー重複なし")
+        let taskNotes = cR.notes.filter { $0.content.contains("タスク") }
+        print("  → books=\(cR.books.count) highlights=\(cR.highlights.count) notes=\(cR.notes.count) タスク候補=\(taskNotes.count)")
+        for t in taskNotes.prefix(10) {
+            print("    ・[\(t.bookTitle.prefix(30))] \(t.content.prefix(80))")
+        }
+        // 実データをDBに通す
+        let tmp2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("klreal-\(UUID().uuidString).db").path
+        defer { try? FileManager.default.removeItem(atPath: tmp2) }
+        let store = try Store(path: tmp2)
+        let stats = try store.ingest(cR, taskKeyword: "タスク")
+        print("  → ingest: highlights=\(stats.newHighlights) notes=\(stats.newOrUpdatedNotes) tasks=\(stats.newTasks)")
+        let stats2 = try store.ingest(cR, taskKeyword: "タスク")
+        check(stats2.newHighlights == 0 && stats2.newTasks == 0, "実データ再取り込みで差分ゼロ")
+    } catch {
+        failures += 1
+        print("  FAIL: 実ファイル検証で例外 \(error)")
+    }
+}
+
+if failures > 0 {
+    print("\nNG: \(failures)件失敗")
+    exit(1)
+} else {
+    print("\nすべてOK")
+}
