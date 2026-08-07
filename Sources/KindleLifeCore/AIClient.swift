@@ -85,6 +85,7 @@ public struct AIClient {
         let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
+        r.timeoutInterval = 240  // 検索グラウンディング併用時は応答に数分かかることがある
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         var body: [String: Any] = [
@@ -115,6 +116,7 @@ public struct AIClient {
         let url = URL(string: "https://api.anthropic.com/v1/messages")!
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
+        r.timeoutInterval = 240
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
