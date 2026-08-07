@@ -31,9 +31,12 @@ public enum AIProviderKind: String, CaseIterable, Identifiable {
 public struct AIRequest {
     public var system: String
     public var user: String
-    public init(system: String, user: String) {
+    /// Web検索を許可する（Gemini: Google検索グラウンディング。Claudeは現状未対応で無視）
+    public var useSearch: Bool
+    public init(system: String, user: String, useSearch: Bool = false) {
         self.system = system
         self.user = user
+        self.useSearch = useSearch
     }
 }
 
@@ -84,10 +87,13 @@ public struct AIClient {
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "system_instruction": ["parts": [["text": req.system]]],
             "contents": [["role": "user", "parts": [["text": req.user]]]]
         ]
+        if req.useSearch {
+            body["tools"] = [["google_search": [String: String]()]]
+        }
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: r)
         try Self.checkHTTP(data, resp)

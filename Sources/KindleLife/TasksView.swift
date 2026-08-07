@@ -71,6 +71,14 @@ struct TaskCard: View {
                 .buttonStyle(.borderless)
                 .help("再実行")
                 .disabled(task.status == .running)
+                Button {
+                    state.dismissTask(task.id)
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("このタスクを片付ける（一覧から消す）")
+                .disabled(task.status == .running)
             }
 
             Text(task.noteContent)
@@ -129,7 +137,7 @@ struct TaskCard: View {
                     ProgressView().controlSize(.small)
                     Text("実行中…").font(.callout).foregroundStyle(.secondary)
                 }
-            case .pending:
+            case .pending, .dismissed:
                 Text("待機中")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -147,7 +155,7 @@ struct TaskCard: View {
     private var statusBadge: some View {
         let (label, color): (String, Color) = {
             switch task.status {
-            case .pending: return ("待機中", .gray)
+            case .pending, .dismissed: return ("待機中", .gray)
             case .running: return ("実行中", .blue)
             case .done: return ("完了", .green)
             case .failed: return ("失敗", .red)

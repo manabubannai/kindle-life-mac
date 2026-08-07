@@ -28,6 +28,9 @@ public struct Highlight: Identifiable, Hashable {
 public struct TaskRow: Identifiable, Hashable {
     public enum Status: String {
         case pending, running, done, failed
+        /// ユーザーが片付けたタスク。一覧に出さないが行は残す
+        /// （行を消すと次回同期で同じメモから再検出・再実行されてしまうため）
+        case dismissed
     }
     public var id: Int64
     public var noteId: Int64
@@ -272,6 +275,7 @@ public final class Store {
                 JOIN notes n ON n.id = t.note_id
                 JOIN books b ON b.id = n.book_id
                 LEFT JOIN highlights h ON h.hash = n.highlight_hash
+                WHERE t.status != 'dismissed'
                 ORDER BY t.created_at DESC
                 """
             var out: [TaskRow] = []
@@ -327,6 +331,13 @@ public final class Store {
     public func resetTask(_ id: Int64) throws {
         try queue.sync {
             try run("UPDATE tasks SET status='pending', result=NULL, error=NULL WHERE id=?", [.int(id)])
+        }
+    }
+
+    /// タスクを一覧から片付ける（行は残す = 再同期での再実行を防ぐ）
+    public func dismissTask(_ id: Int64) throws {
+        try queue.sync {
+            try run("UPDATE tasks SET status='dismissed' WHERE id=?", [.int(id)])
         }
     }
 

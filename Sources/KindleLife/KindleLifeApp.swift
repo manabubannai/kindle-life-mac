@@ -42,6 +42,7 @@ struct ContentView: View {
     @EnvironmentObject var state: AppState
     @State private var selection: SidebarItem? = .wall
     @State private var showImporter = false
+    @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "onboardingDone")
 
     var body: some View {
         NavigationSplitView {
@@ -108,6 +109,12 @@ struct ContentView: View {
                 .padding(.vertical, 6)
                 .background(.bar)
             }
+        }
+        .sheet(isPresented: $showOnboarding, onDismiss: {
+            UserDefaults.standard.set(true, forKey: "onboardingDone")
+        }) {
+            OnboardingView(isPresented: $showOnboarding)
+                .environmentObject(state)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .text]) { result in
             if case .success(let url) = result {

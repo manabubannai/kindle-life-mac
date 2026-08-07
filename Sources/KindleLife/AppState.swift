@@ -20,6 +20,8 @@ final class AppState: ObservableObject {
     let sync: SyncService
     let engine: TaskEngine
 
+    private let usbWatcher = USBWatcher()
+    private var mtpPullInProgress = false
     private var folderWatcher: DispatchSourceFileSystemObject?
     private var folderWatcherFD: Int32 = -1
     private var debounceTask: Task<Void, Never>?
@@ -55,6 +57,52 @@ final class AppState: ObservableObject {
         }
     }
 
+    // GASブリッジ（配信シート連携）
+    @Published var bridgeStatus: String = ""
+
+    var bridgeURL: String {
+        get { UserDefaults.standard.string(forKey: "bridgeURL") ?? "" }
+        set {
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "bridgeURL")
+            objectWillChange.send()
+        }
+    }
+
+    /// ブリッジの合言葉。初回に生成してGAS側へ登録する。
+    /// （送信先は本人のKindleに限定されるため、Keychainでなく設定に保存で足りる）
+    var bridgeToken: String {
+        if let t = UserDefaults.standard.string(forKey: "bridgeToken"), !t.isEmpty { return t }
+        let bytes = (0..<24).map { _ in UInt8.random(in: 0...255) }
+        let t = bytes.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(t, forKey: "bridgeToken")
+        return t
+    }
+
+    func makeBridge() -> BridgeClient? {
+        BridgeClient(urlString: bridgeURL, token: bridgeToken)
+    }
+
+    /// URL保存時: トークン登録(init) → 疎通確認(ping)
+    func connectBridge() async {
+        guard let bridge = makeBridge() else {
+            bridgeStatus = bridgeURL.isEmpty ? "" : "URLが正しくありません（https://script.google.com/… を貼ってください）"
+            return
+        }
+        bridgeStatus = "接続中…"
+        do {
+            try await bridge.initialize()
+            let version = try await bridge.ping()
+            bridgeStatus = "✅ 連携済み（シート側 v\(version)）"
+        } catch {
+            bridgeStatus = "❌ " + ((error as? LocalizedError)?.errorDescription ?? "\(error)")
+        }
+    }
+
+    func dismissTask(_ id: Int64) {
+        try? store.dismissTask(id)
+        reload()
+    }
+
     func apiKey(for kind: AIProviderKind) -> String {
         Keychain.load(account: kind.keychainAccount)
     }
@@ -84,6 +132,7 @@ final class AppState: ObservableObject {
         reload()
         observeVolumeMounts()
         startFolderWatcher()
+        startUSBWatcher()
         requestNotificationPermission()
 
         // 起動時: 取り残しタスクを復旧 → マウント済みKindle・監視フォルダの取りこぼしを拾う → 待機中を実行
@@ -171,8 +220,7 @@ final class AppState: ObservableObject {
             statusMessage = "タスク\(pending.count)件が待機中（APIキーを読み取れませんでした。ダイアログで「常に許可」を押すか、設定でキーを貼り直してください）"
             return
         }
-        let result = await engine.runPending(client: client)
-        isRunningTasks = false
+        let result = await engine.runPending(client: client, bridge: makeBridge())
         reload()
         statusMessage = "タスク実行: 完了\(result.done)件" + (result.failed > 0 ? "・失敗\(result.failed)件" : "")
         if result.done > 0 {
@@ -184,6 +232,77 @@ final class AppState: ObservableObject {
         try? store.resetTask(id)
         reload()
         Task { await runPendingTasks() }
+    }
+
+    // MARK: MTP（現行世代Kindle: マウントされない機種の吸い出し）
+
+    /// 同梱のkindle-pullヘルパ（libmtp）。同梱なしビルドではnil
+    static var mtpHelperPath: String? {
+        let p = Bundle.main.bundlePath + "/Contents/MacOS/kindle-pull"
+        return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+    }
+
+    private func startUSBWatcher() {
+        usbWatcher.onKindleAttached = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.pullFromMTP()
+            }
+        }
+        usbWatcher.start()
+    }
+
+    /// KindleからMy Clippings.txtをMTPで吸い出して取り込む。
+    /// 端末の準備・他プロセスとのセッション競合に備えてリトライする
+    func pullFromMTP() async {
+        guard !mtpPullInProgress else { return }
+        guard let helper = Self.mtpHelperPath else {
+            // 同梱なしビルド（旧世代機なら/Volumes経由で拾えるので何もしない）
+            return
+        }
+        mtpPullInProgress = true
+        defer { mtpPullInProgress = false }
+        statusMessage = "Kindleを検出。ハイライトを取得中…"
+
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kindlelife-clippings-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // 接続直後は端末側の準備ができていないことがある → 少し待ってから開始
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+
+        var lastExit: Int32 = -1
+        for attempt in 1...4 {
+            lastExit = await Self.runHelper(helper, args: ["My Clippings.txt", tmp.path])
+            if lastExit == 0 { break }
+            statusMessage = "Kindleに接続中…（再試行 \(attempt)/4）"
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+        if lastExit == 0 {
+            await importFile(tmp)
+        } else {
+            statusMessage = lastExit == 2
+                ? "Kindleと通信できませんでした（他のツールが使用中の可能性。挿し直すと再取得します）"
+                : "ハイライトの取得に失敗しました（終了コード\(lastExit)）"
+        }
+    }
+
+    private nonisolated static func runHelper(_ path: String, args: [String]) async -> Int32 {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global().async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: path)
+                p.arguments = args
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                do {
+                    try p.run()
+                    p.waitUntilExit()
+                    cont.resume(returning: p.terminationStatus)
+                } catch {
+                    cont.resume(returning: -1)
+                }
+            }
+        }
     }
 
     // MARK: 監視
