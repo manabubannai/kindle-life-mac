@@ -130,11 +130,15 @@ struct HighlightCard: View {
         highlight.noteContent?.isEmpty == false
     }
 
-    /// 表示上限を超えていそうな長文か（1行おおよそ25字換算のラフ判定）
+    private var collapseLimit: Int { hasNote ? 160 : 280 }
+
     private var mayTruncate: Bool {
-        let limit = hasNote ? 6 : 10
-        return highlight.content.count > limit * 25
-            || highlight.content.components(separatedBy: "\n").count > limit
+        highlight.content.count > collapseLimit + 40
+    }
+
+    private var collapsedContent: String {
+        guard mayTruncate else { return highlight.content }
+        return String(highlight.content.prefix(collapseLimit)) + " …"
     }
 
     var body: some View {
@@ -172,11 +176,13 @@ struct HighlightCard: View {
                     .textSelection(.enabled)
             }
 
-            Text(highlight.content)
+            // lineLimit + textSelection の併用はmacOSで高さ計算が壊れて文字が重なるため、
+            // 折りたたみは文字列の切り出しで行う（高さが決定的になる）
+            Text(expanded ? highlight.content : collapsedContent)
                 .font(hasNote ? .callout : .body)
                 .foregroundStyle(hasNote ? .secondary : .primary)
                 .textSelection(.enabled)
-                .lineLimit(expanded ? nil : (hasNote ? 6 : 10))
+                .fixedSize(horizontal: false, vertical: true)
 
             if mayTruncate {
                 Button {

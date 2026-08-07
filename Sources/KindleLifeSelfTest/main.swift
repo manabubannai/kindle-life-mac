@@ -134,6 +134,12 @@ do {
     print("  FAIL: ストア検証で例外 \(error)")
 }
 
+print("[7] アクションJSON抽出")
+let multiline = "```json\n{\n  \"action\": \"send_to_kindle\",\n  \"url\": \"https://example.com/a\",\n  \"title\": \"T\"\n}\n```"
+check(TaskEngine.parseAction(multiline)?.url, "https://example.com/a", "改行・フェンス入りJSONを抽出")
+check(TaskEngine.parseAction("{\"action\":\"send_to_kindle\",\"url\":\"\",\"title\":\"\",\"reason\":\"見つからず\"}")?.reason, "見つからず", "1行JSONのreason")
+check(TaskEngine.parseAction("ふつうの回答テキスト。actionという単語を含んでいても平文は対象外。") == nil, "平文はアクション扱いしない")
+
 if let path = ProcessInfo.processInfo.environment["REAL_CLIPPINGS"] {
     print("[7] 実ファイル煙テスト: \(path)")
     do {

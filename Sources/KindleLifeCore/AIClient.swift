@@ -51,7 +51,7 @@ public enum AIError: Error, LocalizedError {
             return "APIキーが未設定です。設定タブでキーを貼り付けてください。"
         case .http(let code, let body):
             if code == 401 || code == 403 { return "APIキーが無効です（HTTP \(code)）。設定タブでキーを確認してください。" }
-            if code == 429 { return "利用制限に達しました（HTTP 429）。しばらく待って再実行してください。" }
+            if code == 429 { return "利用制限に達しました（HTTP 429）。しばらく待って再実行してください。詳細: \(body.prefix(300))" }
             return "AIサービスがエラーを返しました（HTTP \(code)）: \(body.prefix(200))"
         case .badResponse(let m):
             return "AIの応答を読み取れませんでした: \(m.prefix(200))"

@@ -36,21 +36,29 @@ public final class TaskEngine {
         return s
     }
 
-    struct SendAction {
-        var url: String
-        var title: String
-        var reason: String
+    public struct SendAction {
+        public var url: String
+        public var title: String
+        public var reason: String
     }
 
-    /// 応答からJSONアクションを抽出する（```json フェンスや前後の文にも耐える）
-    static func parseAction(_ text: String) -> SendAction? {
-        guard let start = text.range(of: "{\"action\"") ?? text.range(of: "{ \"action\"") else {
-            return nil
+    /// 応答からJSONアクションを抽出する（```json フェンス・改行・インデント・前後の文に耐える）
+    public static func parseAction(_ text: String) -> SendAction? {
+        // "action" キーの位置から直前の { まで戻る（{ と "action" の間の空白/改行は自由）
+        guard let key = text.range(of: "\"action\"") else { return nil }
+        var braceIdx: String.Index? = nil
+        var j = key.lowerBound
+        while j > text.startIndex {
+            j = text.index(before: j)
+            let c = text[j]
+            if c == "{" { braceIdx = j; break }
+            if !c.isWhitespace { return nil }  // { と "action" の間に別の要素がある形は対象外
         }
+        guard let startIdx = braceIdx else { return nil }
         // 開き括弧から対応する閉じ括弧までを切り出す
         var depth = 0
         var end: String.Index? = nil
-        var i = start.lowerBound
+        var i = startIdx
         while i < text.endIndex {
             let c = text[i]
             if c == "{" { depth += 1 }
@@ -61,7 +69,7 @@ public final class TaskEngine {
             i = text.index(after: i)
         }
         guard let end,
-              let data = String(text[start.lowerBound..<end]).data(using: .utf8),
+              let data = String(text[startIdx..<end]).data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["action"] as? String == "send_to_kindle"
         else { return nil }
@@ -142,6 +150,22 @@ public final class TaskEngine {
             // キー未設定・認証エラーはリトライしない
             if case .noAPIKey = e { throw e }
             if case .http(let code, _) = e, code == 401 || code == 403 { throw e }
+            // レート制限（無料枠の分あたり上限）は1分待てばほぼ解消する
+            if case .http(429, _) = e {
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                do {
+                    return try await client.generate(req)
+                } catch let e2 as AIError {
+                    // それでも429なら検索ツール側のクォータの可能性 → 検索なしで最終試行
+                    if case .http(429, _) = e2, req.useSearch {
+                        var plain = req
+                        plain.useSearch = false
+                        try await Task.sleep(nanoseconds: 10_000_000_000)
+                        return try await client.generate(plain)
+                    }
+                    throw e2
+                }
+            }
             try await Task.sleep(nanoseconds: 3_000_000_000)
             return try await client.generate(req)
         }
