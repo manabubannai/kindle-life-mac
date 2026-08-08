@@ -106,11 +106,6 @@ struct OnboardingView: View {
                 } icon: {
                     Image(systemName: "sparkles")
                 }
-                Label {
-                    Text("メルマガ・ブログをKindleに届けたい場合は「配信」タブから（Googleスプレッドシート版と連携）")
-                } icon: {
-                    Image(systemName: "paperplane")
-                }
             }
         }
     }

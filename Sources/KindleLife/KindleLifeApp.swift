@@ -33,7 +33,6 @@ extension Notification.Name {
 enum SidebarItem: Hashable {
     case wall
     case tasks
-    case delivery
     case settings
     case book(Int64)
 }
@@ -56,7 +55,6 @@ struct ContentView: View {
                     }
                     .badge(state.tasks.filter { $0.status == .pending || $0.status == .running }.count)
                     .tag(SidebarItem.tasks)
-                    Label("配信", systemImage: "paperplane").tag(SidebarItem.delivery)
                     Label("設定", systemImage: "gearshape").tag(SidebarItem.settings)
                 }
                 Section("本") {
@@ -149,8 +147,6 @@ struct ContentView: View {
             WallView(bookId: id)
         case .tasks:
             TasksView()
-        case .delivery:
-            DeliveryView()
         case .settings:
             SettingsView()
         }

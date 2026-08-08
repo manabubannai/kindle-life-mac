@@ -57,36 +57,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    // シート連携（連携コード = GASが作る連携フォームへの投稿情報）
-    @Published var bridgeStatus: String = ""
-
-    var bridgeCode: String {
-        get { UserDefaults.standard.string(forKey: "bridgeCode") ?? "" }
-        set {
-            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "bridgeCode")
-            objectWillChange.send()
-        }
-    }
-
-    func makeBridge() -> FormBridge? {
-        FormBridge(code: bridgeCode)
-    }
 
     /// 連携コード保存時の疎通確認
-    func connectBridge() async {
-        guard let bridge = makeBridge() else {
-            bridgeStatus = bridgeCode.isEmpty ? "" : "連携コードの形式が正しくありません（KL1. で始まるコードを貼ってください）"
-            return
-        }
-        bridgeStatus = "確認中…"
-        do {
-            try await bridge.ping()
-            bridgeStatus = "✅ 連携しました（「Kindleに送って」タスクが実送信になります）"
-        } catch {
-            bridgeStatus = "❌ " + ((error as? LocalizedError)?.errorDescription ?? "\(error)")
-        }
-    }
-
     func dismissTask(_ id: Int64) {
         try? store.dismissTask(id)
         reload()
@@ -209,7 +181,7 @@ final class AppState: ObservableObject {
             statusMessage = "タスク\(pending.count)件が待機中（APIキーを読み取れませんでした。ダイアログで「常に許可」を押すか、設定でキーを貼り直してください）"
             return
         }
-        let result = await engine.runPending(client: client, bridge: makeBridge())
+        let result = await engine.runPending(client: client)
         reload()
         statusMessage = "タスク実行: 完了\(result.done)件" + (result.failed > 0 ? "・失敗\(result.failed)件" : "")
         if result.done > 0 {
