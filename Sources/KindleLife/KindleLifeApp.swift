@@ -51,7 +51,7 @@ struct ContentView: View {
                     Label {
                         Text("タスク")
                     } icon: {
-                        Image(systemName: "sparkles")
+                        Image(systemName: "checklist")
                     }
                     .badge(state.tasks.filter { $0.status == .pending || $0.status == .running }.count)
                     .tag(SidebarItem.tasks)
@@ -74,7 +74,7 @@ struct ContentView: View {
             detailView
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
-                        if state.isSyncing || state.isRunningTasks {
+                        if state.isSyncing {
                             ProgressView().controlSize(.small)
                         }
                         Button {
@@ -95,7 +95,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom) {
             if !state.statusMessage.isEmpty {
                 HStack(spacing: 8) {
-                    if state.isSyncing || state.isRunningTasks {
+                    if state.isSyncing {
                         ProgressView().controlSize(.mini)
                     }
                     Text(state.statusMessage)
