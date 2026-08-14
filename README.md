@@ -1,13 +1,18 @@
 # Kindle Life for Mac
 
-Kindleのハイライトを取り込んで付箋ウォールで眺め、ハイライトに付けたメモの中の「タスク」をAIが自動実行するmacOSアプリ。
-メルマガ・ブログのKindle配信は[GAS版Kindle Life](https://github.com/manabubannai/kindle-life-app)が24時間担当し、本アプリはその手元側の相棒になる（設計は kindle-life-app リポジトリの `docs/mac-app-design.md`）。
+Kindleのハイライトを付箋ウォールで眺め、メモに「タスク」と書いたものが やることリストに並ぶmacOSアプリ。
+メルマガ・ブログのKindle配信は[GAS版Kindle Life](https://github.com/manabubannai/kindle-life-app)が24時間担当し、本アプリはその手元側の相棒。
 
 ## 機能
 
-- **ハイライト同期**: `My Clippings.txt` を取り込み（旧世代KindleはUSB接続で自動 / ファイルのドロップ・⌘I / 監視フォルダ）
+- **ハイライト同期**: `My Clippings.txt` を取り込み（KindleをUSB接続して自動 / ファイルのドロップ・⌘I / 監視フォルダ）。現行世代のKindle（MTP機）も同梱ヘルパで挿すだけ吸い出しに対応
 - **付箋ウォール**: ハイライトを新しい順にカード表示。メモ付き・タスクで絞り込み、全文検索
-- **AIタスク実行**: ハイライトに付けたメモに「タスク」と書いておくと、同期した瞬間にAI（Gemini / Claude、自分のAPIキー）が実行して結果を表示
+- **タスク**: ハイライトのメモに「タスク」と書いておくと、タスクタブに一覧表示。読書中に本へ書き込んだやることが、同期した瞬間リストになる
+
+## インストール
+
+[Releases](https://github.com/manabubannai/kindle-life-mac/releases) から最新の `Kindle.Life.dmg` をダウンロードし、`Kindle Life.app` をアプリケーションフォルダへドラッグ。
+Developer ID署名 + Apple公証済み。
 
 ## ビルド・実行
 
@@ -21,7 +26,11 @@ swift run KindleLifeSelfTest    # パーサ等の自己検証
 
 ## 設計メモ
 
-- 依存ゼロ（SwiftUI + OS同梱SQLite + URLSession のみ）
-- APIキーはKeychain保存。ハイライトはローカルSQLite（`~/Library/Application Support/KindleLife/`）から出ない
-- AIへの指示として扱うのは「ユーザーのメモ」だけ。書籍本文はデータであり、本文中の命令には従わない
-- 現行世代のKindle（MTP機）はmacOSにマウントされないため、`My Clippings.txt` の手動取り込みか監視フォルダ連携を使う（ネイティブMTP対応は今後の課題）
+- 依存ゼロ（SwiftUI + OS同梱SQLite のみ）
+- ハイライトはローカルSQLite（`~/Library/Application Support/KindleLife/`）から出ない。ネットワーク通信なし
+- Kindleがメモの編集途中版を多数記録する問題は「同一位置は最新だけ採用」で統合
+- MTP吸い出しヘルパは libmtp を同梱（`mtp/kindle_pull.c`）
+
+## ライセンス
+
+MIT
