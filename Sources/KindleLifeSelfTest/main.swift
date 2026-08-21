@@ -129,13 +129,56 @@ do {
     check(tasks.first?.status, .pending, "初期状態pending")
     check(tasks.first?.highlightContent, "これはハイライトされた本文です。", "タスクにハイライト本文が付く")
     check(try store.books().count, 3, "書籍数")
+
+    print("[7] 完了・削除が再同期で復活しない")
+    let taskId = tasks[0].id
+
+    // dismiss → メモ内容を変えて再ingest → 復活しない（本文は追従する）
+    try store.dismissTask(taskId)
+    check(try store.tasks().count, 0, "完了すると一覧から消える")
+    check(try store.dismissedTasks().count, 1, "完了済みに入る")
+    let edited = fixture.replacingOccurrences(
+        of: "この件を調べる、タスク-> アイデア帳",
+        with: "この件を調べる、タスク-> アイデア帳（追記あり）")
+    let cEdited = Consolidator.consolidate(ClippingsParser.parse(edited))
+    let statsE = try store.ingest(cEdited, taskKeyword: "タスク")
+    check(statsE.newTasks, 0, "完了済みは再ingestでpendingに戻らない")
+    check(try store.tasks().count, 0, "完了済みは一覧に復活しない")
+    check(try store.dismissedTasks().count, 1, "完了済みのまま")
+    check(try store.dismissedTasks().first?.noteContent,
+          "この件を調べる、タスク-> アイデア帳（追記あり）", "完了済みでも本文は追従する")
+
+    // 戻す → pending に戻る
+    try store.restoreTask(taskId)
+    check(try store.tasks().first?.status, .pending, "戻すとpendingに戻る")
+
+    // delete → 再ingest → 復活しない（一覧にも完了済みにも出ない）
+    try store.dismissTask(taskId)
+    try store.deleteTask(taskId)
+    check(try store.tasks().count, 0, "削除すると一覧に出ない")
+    check(try store.dismissedTasks().count, 0, "削除すると完了済みにも出ない")
+    let statsD = try store.ingest(cEdited, taskKeyword: "タスク")
+    check(statsD.newTasks, 0, "削除済みは再ingestで再検出されない")
+    check(try store.tasks().count, 0, "削除済みは復活しない")
+    let edited2 = edited.replacingOccurrences(of: "（追記あり）", with: "（さらに追記）")
+    _ = try store.ingest(Consolidator.consolidate(ClippingsParser.parse(edited2)), taskKeyword: "タスク")
+    check(try store.tasks().count, 0, "削除後にメモを再編集しても復活しない")
+
+    // deleteAllDismissed → 完了済みが全削除され、再ingestでも復活しない
+    try store.restoreTask(taskId)
+    try store.dismissTask(taskId)
+    let deletedCount = try store.deleteAllDismissed()
+    check(deletedCount, 1, "完了済みをすべて削除の件数")
+    check(try store.dismissedTasks().count, 0, "全削除で完了済みが空になる")
+    _ = try store.ingest(cEdited, taskKeyword: "タスク")
+    check(try store.tasks().count, 0, "全削除後も再ingestで復活しない")
 } catch {
     failures += 1
     print("  FAIL: ストア検証で例外 \(error)")
 }
 
 if let path = ProcessInfo.processInfo.environment["REAL_CLIPPINGS"] {
-    print("[7] 実ファイル煙テスト: \(path)")
+    print("[8] 実ファイル煙テスト: \(path)")
     do {
         let text = try String(contentsOfFile: path, encoding: .utf8)
         let rawR = ClippingsParser.parse(text)

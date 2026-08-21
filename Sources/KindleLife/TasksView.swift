@@ -4,10 +4,11 @@ import KindleLifeCore
 /// 「タスク」と書いたメモの一覧（表示のみ。実行機能は持たない）
 struct TasksView: View {
     @EnvironmentObject var state: AppState
+    @State private var showDismissed = false
 
     var body: some View {
         Group {
-            if state.tasks.isEmpty {
+            if state.tasks.isEmpty && state.dismissedTasks.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "checklist")
                         .font(.system(size: 40))
@@ -25,12 +26,55 @@ struct TasksView: View {
                         ForEach(state.tasks) { task in
                             TaskCard(task: task)
                         }
+
+                        if !state.dismissedTasks.isEmpty {
+                            dismissedSection
+                        }
                     }
                     .padding(16)
                 }
             }
         }
         .navigationTitle("タスク")
+    }
+
+    /// 一覧下部の「完了済み」折りたたみセクション
+    private var dismissedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation { showDismissed.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showDismissed ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                    Text("完了済み（\(state.dismissedTasks.count)）")
+                        .font(.headline)
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showDismissed {
+                ForEach(state.dismissedTasks) { task in
+                    DismissedTaskRow(task: task)
+                }
+
+                HStack {
+                    Spacer()
+                    Button(role: .destructive) {
+                        state.deleteAllDismissed()
+                    } label: {
+                        Text("完了済みをすべて削除")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("完了済みタスクをすべて完全に削除する（再同期でも復活しません）")
+                }
+            }
+        }
+        .padding(.top, 8)
     }
 }
 
@@ -49,10 +93,12 @@ struct TaskCard: View {
                 Button {
                     state.dismissTask(task.id)
                 } label: {
-                    Image(systemName: "checkmark")
+                    Label("完了", systemImage: "checkmark.circle")
+                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderless)
-                .help("このタスクを片付ける（一覧から消す）")
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("このタスクを完了にする（一覧の下の「完了済み」に移動）")
             }
 
             Text(task.noteContent)
@@ -77,5 +123,48 @@ struct TaskCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color.primary.opacity(0.06))
         )
+    }
+}
+
+/// 完了済みセクション内の1行（打ち消し線＋戻す/削除）
+struct DismissedTaskRow: View {
+    @EnvironmentObject var state: AppState
+    var task: TaskRow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.noteContent)
+                    .font(.callout)
+                    .strikethrough()
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Text(task.bookTitle)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                state.restoreTask(task.id)
+            } label: {
+                Text("戻す")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .help("タスク一覧に戻す")
+
+            Button(role: .destructive) {
+                state.deleteTask(task.id)
+            } label: {
+                Text("削除")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .help("完全に削除する（再同期でも復活しません）")
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
     }
 }

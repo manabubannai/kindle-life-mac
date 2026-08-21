@@ -11,6 +11,7 @@ final class AppState: ObservableObject {
     @Published var books: [Book] = []
     @Published var highlights: [Highlight] = []
     @Published var tasks: [TaskRow] = []
+    @Published var dismissedTasks: [TaskRow] = []
     @Published var statusMessage: String = ""
     @Published var isSyncing = false
     @Published var lastError: String?
@@ -49,6 +50,24 @@ final class AppState: ObservableObject {
         reload()
     }
 
+    /// 完了済みタスクを一覧に戻す
+    func restoreTask(_ id: Int64) {
+        try? store.restoreTask(id)
+        reload()
+    }
+
+    /// タスクを完全削除する（再同期でも復活しない）
+    func deleteTask(_ id: Int64) {
+        try? store.deleteTask(id)
+        reload()
+    }
+
+    /// 完了済みタスクをすべて削除する
+    func deleteAllDismissed() {
+        _ = try? store.deleteAllDismissed()
+        reload()
+    }
+
     // MARK: 初期化
 
     private init() {
@@ -77,6 +96,7 @@ final class AppState: ObservableObject {
         books = (try? store.books()) ?? []
         highlights = (try? store.highlights()) ?? []
         tasks = (try? store.tasks()) ?? []
+        dismissedTasks = (try? store.dismissedTasks()) ?? []
     }
 
     // MARK: 同期

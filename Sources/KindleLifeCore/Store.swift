@@ -31,6 +31,9 @@ public struct TaskRow: Identifiable, Hashable {
         /// ユーザーが片付けたタスク。一覧に出さないが行は残す
         /// （行を消すと次回同期で同じメモから再検出・再実行されてしまうため）
         case dismissed
+        /// ユーザーが完全削除したタスク。dismissedと同様に行は残し、
+        /// 再同期で復活しないようにする（一覧にも完了済みにも出さない）
+        case deleted
     }
     public var id: Int64
     public var noteId: Int64
@@ -195,12 +198,19 @@ public final class Store {
                                 [.int(noteId), .text(n.content), .real(Date().timeIntervalSince1970)])
                         newTasks += 1
                     } else if contentChanged {
-                        // メモが編集されたら未実行に戻す（実行中は触らない）
-                        try run("""
+                        // メモが編集されたら未実行に戻す。
+                        // ただし running（実行中）・dismissed（完了済み）・deleted（削除済み）は
+                        // 状態を維持する（片付けたタスクが再同期で復活しないように）。
+                        // 本文の追従だけは全ステータスで行う。
+                        let reset = try run("""
                             UPDATE tasks SET status='pending', note_content=?, result=NULL, error=NULL
-                            WHERE note_id=? AND status != 'running'
+                            WHERE note_id=? AND status NOT IN ('running','dismissed','deleted')
                             """, [.text(n.content), .int(noteId)])
-                        newTasks += 1
+                        if reset > 0 { newTasks += 1 }
+                        try run("""
+                            UPDATE tasks SET note_content=?
+                            WHERE note_id=? AND status IN ('dismissed','deleted')
+                            """, [.text(n.content), .int(noteId)])
                     }
                 }
             }
@@ -266,7 +276,17 @@ public final class Store {
         }
     }
 
+    /// タスク一覧（dismissed/deletedは除く、新しい順）
     public func tasks() throws -> [TaskRow] {
+        try taskRows(where: "t.status NOT IN ('dismissed','deleted')")
+    }
+
+    /// 完了済み（dismissed）タスク一覧（新しい順）
+    public func dismissedTasks() throws -> [TaskRow] {
+        try taskRows(where: "t.status = 'dismissed'")
+    }
+
+    private func taskRows(where condition: String) throws -> [TaskRow] {
         try queue.sync {
             let sql = """
                 SELECT t.id, t.note_id, b.title, t.note_content, h.content,
@@ -275,7 +295,7 @@ public final class Store {
                 JOIN notes n ON n.id = t.note_id
                 JOIN books b ON b.id = n.book_id
                 LEFT JOIN highlights h ON h.hash = n.highlight_hash
-                WHERE t.status != 'dismissed'
+                WHERE \(condition)
                 ORDER BY t.created_at DESC
                 """
             var out: [TaskRow] = []
@@ -310,7 +330,7 @@ public final class Store {
 
     public func markTask(_ id: Int64, status: TaskRow.Status,
                          result: String? = nil, error: String? = nil, model: String? = nil) throws {
-        try queue.sync {
+        _ = try queue.sync {
             try run("""
                 UPDATE tasks SET status=?, result=COALESCE(?, result), error=?,
                     model=COALESCE(?, model), executed_at=?
@@ -323,21 +343,45 @@ public final class Store {
 
     /// 前回終了時に「実行中」のまま取り残されたタスクを待機中に戻す（起動時の復旧用）
     public func recoverStuckTasks() throws {
-        try queue.sync {
+        _ = try queue.sync {
             try run("UPDATE tasks SET status='pending' WHERE status='running'", [])
         }
     }
 
     public func resetTask(_ id: Int64) throws {
-        try queue.sync {
+        _ = try queue.sync {
             try run("UPDATE tasks SET status='pending', result=NULL, error=NULL WHERE id=?", [.int(id)])
         }
     }
 
     /// タスクを一覧から片付ける（行は残す = 再同期での再実行を防ぐ）
     public func dismissTask(_ id: Int64) throws {
-        try queue.sync {
+        _ = try queue.sync {
             try run("UPDATE tasks SET status='dismissed' WHERE id=?", [.int(id)])
+        }
+    }
+
+    /// 完了済みタスクを一覧に戻す
+    public func restoreTask(_ id: Int64) throws {
+        _ = try queue.sync {
+            try run("UPDATE tasks SET status='pending', result=NULL, error=NULL WHERE id=?", [.int(id)])
+        }
+    }
+
+    /// タスクを完全削除する。
+    /// 行自体は status='deleted' として残す（物理DELETEすると
+    /// 次回同期で同じメモから新規タスクとして再挿入されてしまうため）
+    public func deleteTask(_ id: Int64) throws {
+        _ = try queue.sync {
+            try run("UPDATE tasks SET status='deleted' WHERE id=?", [.int(id)])
+        }
+    }
+
+    /// 完了済みタスクをすべて削除する（deleteTaskと同じく'deleted'化）
+    @discardableResult
+    public func deleteAllDismissed() throws -> Int {
+        try queue.sync {
+            try run("UPDATE tasks SET status='deleted' WHERE status='dismissed'", [])
         }
     }
 
@@ -380,12 +424,15 @@ public final class Store {
         return s
     }
 
-    private func run(_ sql: String, _ binds: [Bind]) throws {
+    /// 実行して変更行数を返す
+    @discardableResult
+    private func run(_ sql: String, _ binds: [Bind]) throws -> Int {
         let s = try prepare(sql, binds)
         defer { sqlite3_finalize(s) }
         guard sqlite3_step(s) == SQLITE_DONE else {
             throw StoreError.sql(String(cString: sqlite3_errmsg(db)))
         }
+        return Int(sqlite3_changes(db))
     }
 
     private func query(_ sql: String, _ binds: [Bind], row: (OpaquePointer) -> Void) throws {
