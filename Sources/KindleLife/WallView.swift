@@ -10,7 +10,6 @@ struct WallView: View {
     enum Filter: String, CaseIterable {
         case all = "すべて"
         case withNote = "メモ付き"
-        case tasks = "タスク"
     }
     @State private var filter: Filter = .all
     @State private var search = ""
@@ -21,8 +20,6 @@ struct WallView: View {
         case .all: break
         case .withNote:
             list = list.filter { $0.noteContent?.isEmpty == false }
-        case .tasks:
-            list = list.filter { $0.noteContent?.contains(state.taskKeyword) == true }
         }
         if !search.isEmpty {
             list = list.filter {
