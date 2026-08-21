@@ -109,7 +109,8 @@ struct TaskCard: View {
                 Text(h)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle().frame(width: 2).foregroundStyle(.quaternary)

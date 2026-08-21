@@ -14,8 +14,18 @@ struct WallView: View {
     @State private var filter: Filter = .all
     @State private var search = ""
 
+    /// 表示範囲（本の絞り込みだけ効かせた素の一覧）
+    private var scoped: [Highlight] {
+        bookId == nil ? state.highlights : state.highlights.filter { $0.bookId == bookId }
+    }
+
+    /// コピー上限で本文が取れなかったぶん。個別には出さず、冊ごとにまとめて1枚出す
+    private var limited: [Highlight] {
+        scoped.filter { $0.isLimited }
+    }
+
     private var items: [Highlight] {
-        var list = bookId == nil ? state.highlights : state.highlights.filter { $0.bookId == bookId }
+        var list = scoped.filter { !$0.isLimited }
         switch filter {
         case .all: break
         case .withNote:
@@ -49,19 +59,24 @@ struct WallView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 280)
                 Spacer()
-                Text("\(items.count)件・新しい順")
+                Text(showLimitedCard
+                     ? "\(items.count)件・新しい順（本文なし\(limited.count)件）"
+                     : "\(items.count)件・新しい順")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
 
-            if items.isEmpty {
+            if items.isEmpty && !showLimitedCard {
                 emptyView
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 400), spacing: 12, alignment: .top)],
                               spacing: 12) {
+                        if showLimitedCard {
+                            LimitedCard(items: limited, showBook: bookId == nil)
+                        }
                         ForEach(items) { h in
                             HighlightCard(highlight: h, showBook: bookId == nil, taskKeyword: state.taskKeyword)
                         }
@@ -72,6 +87,11 @@ struct WallView: View {
         }
         .navigationTitle(title)
         .searchable(text: $search, prompt: "ハイライト・メモ・書名を検索")
+    }
+
+    /// 検索・絞り込み中は邪魔なので出さない
+    private var showLimitedCard: Bool {
+        !limited.isEmpty && filter == .all && search.isEmpty
     }
 
     private var emptyView: some View {
@@ -225,5 +245,88 @@ struct HighlightCard: View {
         if isTask { return Color.purple.opacity(0.06) }
         if hasNote { return Color.yellow.opacity(0.10) }
         return Color(nsColor: .controlBackgroundColor)
+    }
+}
+
+
+/// コピー上限で本文が取れなかったハイライトのまとめ札。
+/// Amazonが My Clippings.txt に本文を書かないので原文は復元できない。
+/// 位置は残っているので、端末で開けば読める。
+struct LimitedCard: View {
+    var items: [Highlight]
+    var showBook: Bool
+    @State private var expanded = false
+
+    private var byBook: [(String, [Highlight])] {
+        Dictionary(grouping: items, by: { $0.bookTitle })
+            .map { ($0.key, $0.value.sorted { ($0.locStart ?? 0) < ($1.locStart ?? 0) }) }
+            .sorted { $0.1.count > $1.1.count }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("本文なし", systemImage: "lock.doc")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.gray.opacity(0.18), in: Capsule())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(items.count)件")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            Text("Amazonのコピー上限に当たり、本文が取得できなかったハイライトです。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(byBook, id: \.0) { title, list in
+                        VStack(alignment: .leading, spacing: 2) {
+                            if showBook {
+                                Text("\(title)（\(list.count)件）")
+                                    .font(.caption.bold())
+                                    .lineLimit(2)
+                            }
+                            Text(locationLine(list))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Text("位置No. を端末のKindleで開けば本文は読めます。Web版ノートブックを取り込むと自動で埋まります。")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+            } label: {
+                Label(expanded ? "たたむ" : "位置を見る",
+                      systemImage: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.gray.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.06))
+        )
+    }
+
+    private func locationLine(_ list: [Highlight]) -> String {
+        let locs = list.compactMap { $0.locStart }.map(String.init)
+        let head = locs.prefix(40).joined(separator: ", ")
+        return locs.count > 40 ? "位置 \(head) ほか\(locs.count - 40)件" : "位置 \(head)"
     }
 }

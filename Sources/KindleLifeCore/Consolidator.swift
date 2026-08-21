@@ -15,6 +15,9 @@ public struct HighlightRecord: Equatable {
     public var addedAt: Date
     public var content: String
     public var hash: String
+    /// コピー上限で本文が取れず、ノートブックからも埋まらなかったハイライト。
+    /// 位置と日付だけが残る（ウォールには個別表示せず、冊ごとにまとめて出す）
+    public var isLimited: Bool = false
 }
 
 public struct NoteRecord: Equatable {
@@ -44,6 +47,25 @@ public struct ConsolidatedClippings {
 public enum Consolidator {
 
     public static func consolidate(_ raw: [RawClipping]) -> ConsolidatedClippings {
+        consolidate(raw, notebook: NotebookIndex())
+    }
+
+    /// notebook: Web版ノートブックから吸い出した本文。コピー上限で欠けた本文をここから埋める
+    public static func consolidate(_ rawInput: [RawClipping], notebook: NotebookIndex) -> ConsolidatedClippings {
+        // コピー上限に当たった本文を、取れる範囲でノートブックの原文に差し替えてから統合する。
+        // 埋まったものは以降ふつうのハイライトとして扱えるので、包含判定や重複除去も効くようになる。
+        let raw: [RawClipping] = notebook.isEmpty ? rawInput : rawInput.map { c in
+            guard c.isLimited else { return c }
+            guard let text = notebook.text(title: c.bookTitle, loc: c.locStart) else { return c }
+            var filled = c
+            filled.content = text
+            filled.isLimited = false
+            return filled
+        }
+        return consolidateResolved(raw)
+    }
+
+    private static func consolidateResolved(_ raw: [RawClipping]) -> ConsolidatedClippings {
         var books: [String: BookRecord] = [:]
         var order: [String] = []
 
@@ -70,11 +92,19 @@ public enum Consolidator {
 
         // --- ハイライト: 完全重複除去 → 包含関係の統合 ---
         var seenHashes = Set<String>()
+        var seenLimited = Set<String>()
         var highlightsByBook: [String: [RawClipping]] = [:]
         for c in raw where c.kind == .highlight {
             let h = Self.hash(of: c)
             if seenHashes.contains(h) { continue }
             seenHashes.insert(h)
+            if c.isLimited {
+                // 本文が全部同じ定型文なので、包含判定では畳めない。
+                // 同一書籍・同一位置のものだけ1件にまとめる
+                let key = c.bookTitle + "\u{1}" + String(c.locStart ?? -1)
+                if seenLimited.contains(key) { continue }
+                seenLimited.insert(key)
+            }
             highlightsByBook[c.bookTitle, default: []].append(c)
         }
 
@@ -85,7 +115,10 @@ public enum Consolidator {
                 var superseded = false
                 var removeIdx: [Int] = []
                 for (i, k) in kept.enumerated() {
+                    guard !c.isLimited, !k.isLimited else { continue }
                     guard rangesOverlap(c, k) else { continue }
+                    // 範囲を取り直したときに本文が同じで位置だけ違う残骸ができる。先に採った方を残す
+                    if k.content == c.content { superseded = true; break }
                     if k.content.contains(c.content), k.content != c.content {
                         superseded = true
                         break
@@ -106,7 +139,8 @@ public enum Consolidator {
                     locEnd: c.locEnd,
                     addedAt: c.addedAt,
                     content: c.content,
-                    hash: Self.hash(of: c)
+                    hash: Self.hash(of: c),
+                    isLimited: c.isLimited
                 ))
             }
         }

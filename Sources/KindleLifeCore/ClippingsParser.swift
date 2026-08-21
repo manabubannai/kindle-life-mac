@@ -15,6 +15,23 @@ public struct RawClipping: Equatable {
     public var locEnd: Int?
     public var addedAt: Date
     public var content: String
+    /// 出版社のコピー上限に当たり、本文がAmazonの定型文に差し替わっているか
+    public var isLimited: Bool = false
+}
+
+/// My Clippings.txt がコピー上限に当たったときに本文の代わりに書かれる定型文。
+/// 端末が本文を一切書かないので、このファイルからは原文を復元できない
+/// （Web版ノートブック側から埋める。NotebookIndex を参照）
+public enum ClippingLimit {
+    static let markers = [
+        "You have reached the clipping limit for this item",
+        "この本ではクリップの上限に達しました",
+    ]
+    public static func isPlaceholder(_ content: String) -> Bool {
+        let t = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count < 200 else { return false }   // 定型文だけの短い本文が対象
+        return markers.contains { t.contains($0) }
+    }
 }
 
 /// My Clippings.txt パーサ。
@@ -67,7 +84,8 @@ public enum ClippingsParser {
             locStart: meta.locStart,
             locEnd: meta.locEnd,
             addedAt: meta.addedAt,
-            content: content
+            content: content,
+            isLimited: meta.kind == .highlight && ClippingLimit.isPlaceholder(content)
         )
     }
 

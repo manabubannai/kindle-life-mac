@@ -206,10 +206,90 @@ if let path = ProcessInfo.processInfo.environment["REAL_CLIPPINGS"] {
         print("  → ingest: highlights=\(stats.newHighlights) notes=\(stats.newOrUpdatedNotes) tasks=\(stats.newTasks)")
         let stats2 = try store.ingest(cR, taskKeyword: "タスク")
         check(stats2.newHighlights == 0 && stats2.newTasks == 0, "実データ再取り込みで差分ゼロ")
+
+        // コピー上限ぶんが、実際のノートブック取得結果でどれだけ埋まるか
+        let nb = NotebookIndex.loadDefault()
+        let limitedRaw = rawR.filter { $0.isLimited }.count
+        if nb.isEmpty {
+            print("  → ノートブックJSONが見つからないので穴埋めなし（上限ぶん \(limitedRaw)件）")
+        } else {
+            let cFilled = Consolidator.consolidate(rawR, notebook: nb)
+            let still = cFilled.highlights.filter { $0.isLimited }.count
+            print("  → ノートブック \(nb.bookCount)冊/\(nb.itemCount)件 で穴埋め: "
+                  + "上限ぶん \(limitedRaw)件 → 残り \(still)件")
+            check(still < limitedRaw, "ノートブックで実データの穴が減る")
+        }
     } catch {
         failures += 1
         print("  FAIL: 実ファイル検証で例外 \(error)")
     }
+}
+
+
+// MARK: - [8] コピー上限（本文が定型文に差し替わる）
+print("[8] コピー上限のハイライト")
+do {
+    let limitedFixture = [
+        "\u{FEFF}上限に当たる本 (著者名)\r",
+        "- Your Highlight on page 3 | Location 100-102 | Added on Friday, April 10, 2026 5:00:00 PM\r",
+        "\r",
+        "<You have reached the clipping limit for this item>\r",
+        "==========\r",
+        "\u{FEFF}上限に当たる本 (著者名)\r",
+        "- Your Highlight on page 4 | Location 200-203 | Added on Friday, April 10, 2026 5:01:00 PM\r",
+        "\r",
+        "<You have reached the clipping limit for this item>\r",
+        "==========\r",
+        // 同じ位置の重複エントリ（端末が二重に書くことがある）
+        "\u{FEFF}上限に当たる本 (著者名)\r",
+        "- Your Highlight on page 4 | Location 200-204 | Added on Friday, April 10, 2026 5:01:30 PM\r",
+        "\r",
+        "<You have reached the clipping limit for this item>\r",
+        "==========\r",
+        "\u{FEFF}上限に当たる本 (著者名)\r",
+        "- Your Highlight on page 5 | Location 300-301 | Added on Friday, April 10, 2026 5:02:00 PM\r",
+        "\r",
+        "ふつうに取れた本文。\r",
+        "==========\r",
+    ].joined(separator: "\n")
+
+    let raw = ClippingsParser.parse(limitedFixture)
+    check(raw.filter { $0.isLimited }.count, 3, "定型文を上限として検出する")
+    check(raw.filter { !$0.isLimited }.count, 1, "ふつうの本文は上限扱いしない")
+
+    // ノートブック無し: 同一位置は1件に畳まれ、別位置は残る
+    let c0 = Consolidator.consolidate(raw)
+    check(c0.highlights.filter { $0.isLimited }.count, 2, "同一位置の上限エントリは1件に畳む")
+    check(c0.highlights.filter { !$0.isLimited }.count, 1, "本文ありは残る")
+
+    // ノートブックがあれば本文が埋まる（位置No. は±3までずれても引ける）
+    let notebookJSON = """
+    {"source":"test","books":[{"asin":"X","title":"上限に当たる本","author":"著者名",
+      "items":[{"loc":100,"page":3,"text":"ノートブックから復元した本文A","note":""},
+               {"loc":202,"page":4,"text":"ノートブックから復元した本文B","note":""}]}]}
+    """
+    let idx = NotebookIndex(json: Data(notebookJSON.utf8))
+    check(idx.isEmpty, false, "ノートブックJSONを読める")
+    let c1 = Consolidator.consolidate(raw, notebook: idx)
+    check(c1.highlights.filter { $0.isLimited }.count, 0, "ノートブックで全部埋まる")
+    check(c1.highlights.contains { $0.content == "ノートブックから復元した本文A" }, true, "位置100が埋まる")
+    check(c1.highlights.contains { $0.content == "ノートブックから復元した本文B" }, true, "位置200が±3のずれで埋まる")
+
+    // 先に上限のまま入れたDBに、あとから埋まったぶんを入れても重複しない
+    let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("kllimit-\(UUID().uuidString).db").path
+    defer { try? FileManager.default.removeItem(atPath: tmp) }
+    let store = try Store(path: tmp)
+    _ = try store.ingest(c0, taskKeyword: "タスク")
+    check(try store.highlights().filter { $0.isLimited }.count, 2, "上限ぶんに印が付いてDBに入る")
+    _ = try store.ingest(c1, taskKeyword: "タスク")
+    let after = try store.highlights()
+    check(after.filter { $0.isLimited }.count, 0, "本文が埋まったら印つきの行は消える")
+    check(after.count, 3, "重複が残らない")
+    check(try store.books().first?.limitedCount, 0, "書籍の未取得件数が0になる")
+} catch {
+    failures += 1
+    print("  FAIL: コピー上限の検証で例外 \(error)")
 }
 
 if failures > 0 {

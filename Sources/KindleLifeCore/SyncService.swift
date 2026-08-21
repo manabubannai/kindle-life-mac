@@ -69,7 +69,13 @@ public final class SyncService {
     public func importText(_ text: String, taskKeyword: String) throws -> SyncStats {
         let raw = ClippingsParser.parse(text)
         guard !raw.isEmpty else { throw SyncError.noEntries }
-        let consolidated = Consolidator.consolidate(raw)
-        return try store.ingest(consolidated, taskKeyword: taskKeyword)
+        // コピー上限で本文が欠けたぶんは、Web版ノートブックの取得結果があればそこから埋める
+        let notebook = NotebookIndex.loadDefault()
+        let limitedBefore = raw.filter { $0.isLimited }.count
+        let consolidated = Consolidator.consolidate(raw, notebook: notebook)
+        var stats = try store.ingest(consolidated, taskKeyword: taskKeyword)
+        stats.stillLimited = consolidated.highlights.filter { $0.isLimited }.count
+        stats.filledFromNotebook = max(0, limitedBefore - stats.stillLimited)
+        return stats
     }
 }

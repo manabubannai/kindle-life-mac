@@ -8,6 +8,8 @@ public struct Book: Identifiable, Hashable {
     public var title: String
     public var author: String?
     public var highlightCount: Int
+    /// コピー上限で本文が取れなかったハイライトの件数（ウォールにはまとめて1枚だけ出す）
+    public var limitedCount: Int = 0
 }
 
 public struct Highlight: Identifiable, Hashable {
@@ -23,6 +25,8 @@ public struct Highlight: Identifiable, Hashable {
     /// 紐付くメモ（あれば）
     public var noteContent: String?
     public var noteId: Int64?
+    /// 本文がAmazonのコピー上限で取れていない（位置と日付だけが有効）
+    public var isLimited: Bool = false
 }
 
 public struct TaskRow: Identifiable, Hashable {
@@ -52,6 +56,10 @@ public struct SyncStats {
     public var newHighlights: Int
     public var newOrUpdatedNotes: Int
     public var newTasks: Int
+    /// コピー上限で欠けていた本文を、Web版ノートブックから埋められた件数
+    public var filledFromNotebook: Int = 0
+    /// 埋められず、位置だけが残った件数
+    public var stillLimited: Int = 0
 }
 
 /// SQLite永続化（依存ゼロ・OS同梱のsqlite3を直接使用）
@@ -124,6 +132,22 @@ public final class Store {
             executed_at REAL
         );
         """)
+
+        // v0.5.1: コピー上限で本文が取れないハイライトに印を付ける列。
+        // 既存DBには placeholder のまま入っているので、ここで拾って印を付ける
+        if try !columnExists(table: "highlights", column: "is_limited") {
+            try exec("ALTER TABLE highlights ADD COLUMN is_limited INTEGER NOT NULL DEFAULT 0")
+            try run("UPDATE highlights SET is_limited=1 WHERE content LIKE ?",
+                    [.text("%clipping limit for this item%")])
+        }
+    }
+
+    private func columnExists(table: String, column: String) throws -> Bool {
+        var found = false
+        try query("PRAGMA table_info(\(table))", []) { s in
+            if colText(s, 1) == column { found = true }
+        }
+        return found
     }
 
     // MARK: - 取り込み
@@ -142,17 +166,30 @@ public final class Store {
             }
 
             var newHighlights = 0
-            for h in c.highlights {
+            // 本文ありを先に入れる。同じ位置に本文が入ったら、上限ぶんは入れない
+            // （入れてから消すと、次の同期でまた入って差分が出続ける）
+            for h in c.highlights.sorted(by: { !$0.isLimited && $1.isLimited }) {
                 guard let bid = bookIds[h.bookTitle] else { continue }
+                if h.isLimited {
+                    // 位置No. は端末側とWeb側で数ずれるので、穴埋めと同じ許容で見る
+                    let tol = Int64(NotebookIndex.locTolerance)
+                    let loc = h.locStart.map(Int64.init)
+                    let filled = try scalarInt("""
+                        SELECT COUNT(*) FROM highlights
+                        WHERE book_id=? AND is_limited=0
+                          AND loc_start IS NOT NULL AND loc_start BETWEEN ? AND ?
+                        """, [.int(bid), .intOrNull(loc.map { $0 - tol }), .intOrNull(loc.map { $0 + tol })])
+                    if filled > 0 { continue }
+                }
                 let before = try scalarInt("SELECT COUNT(*) FROM highlights WHERE hash=?", [.text(h.hash)])
                 if before == 0 {
                     try run("""
-                        INSERT OR IGNORE INTO highlights(book_id,page,loc_start,loc_end,added_at,content,hash)
-                        VALUES(?,?,?,?,?,?,?)
+                        INSERT OR IGNORE INTO highlights(book_id,page,loc_start,loc_end,added_at,content,hash,is_limited)
+                        VALUES(?,?,?,?,?,?,?,?)
                         """,
                         [.int(bid), .textOrNull(h.page), .intOrNull(h.locStart.map(Int64.init)),
                          .intOrNull(h.locEnd.map(Int64.init)), .real(h.addedAt.timeIntervalSince1970),
-                         .text(h.content), .text(h.hash)])
+                         .text(h.content), .text(h.hash), .int(h.isLimited ? 1 : 0)])
                     newHighlights += 1
                 }
             }
@@ -214,6 +251,17 @@ public final class Store {
                     }
                 }
             }
+            // 旧バージョンで入った placeholder 行の後始末。
+            // 同じ本・同じ位置に本文つきの行があるなら、印つきの方は要らない
+            try run("""
+                DELETE FROM highlights WHERE is_limited=1 AND EXISTS(
+                    SELECT 1 FROM highlights f
+                    WHERE f.is_limited=0 AND f.book_id=highlights.book_id
+                      AND f.loc_start IS NOT NULL AND highlights.loc_start IS NOT NULL
+                      AND f.loc_start BETWEEN highlights.loc_start - ? AND highlights.loc_start + ?
+                )
+                """, [.int(Int64(NotebookIndex.locTolerance)), .int(Int64(NotebookIndex.locTolerance))])
+
             return SyncStats(newHighlights: newHighlights, newOrUpdatedNotes: changedNotes, newTasks: newTasks)
         }
     }
@@ -224,7 +272,9 @@ public final class Store {
         try queue.sync {
             var out: [Book] = []
             let sql = """
-                SELECT b.id, b.title, b.author, COUNT(h.id)
+                SELECT b.id, b.title, b.author,
+                       SUM(CASE WHEN h.is_limited=0 THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN h.is_limited=1 THEN 1 ELSE 0 END)
                 FROM books b LEFT JOIN highlights h ON h.book_id = b.id
                 GROUP BY b.id
                 HAVING COUNT(h.id) > 0
@@ -235,7 +285,8 @@ public final class Store {
                     id: sqlite3_column_int64(s, 0),
                     title: colText(s, 1) ?? "",
                     author: colText(s, 2),
-                    highlightCount: Int(sqlite3_column_int64(s, 3))))
+                    highlightCount: Int(sqlite3_column_int64(s, 3)),
+                    limitedCount: Int(sqlite3_column_int64(s, 4))))
             }
             return out
         }
@@ -246,7 +297,7 @@ public final class Store {
         try queue.sync {
             var sql = """
                 SELECT h.id, h.book_id, b.title, h.page, h.loc_start, h.loc_end, h.added_at, h.content, h.hash,
-                       n.content, n.id
+                       n.content, n.id, h.is_limited
                 FROM highlights h
                 JOIN books b ON b.id = h.book_id
                 LEFT JOIN notes n ON n.highlight_hash = h.hash
@@ -270,7 +321,8 @@ public final class Store {
                     content: colText(s, 7) ?? "",
                     hash: colText(s, 8) ?? "",
                     noteContent: colText(s, 9),
-                    noteId: sqlite3_column_type(s, 10) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 10)))
+                    noteId: sqlite3_column_type(s, 10) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 10),
+                    isLimited: sqlite3_column_int64(s, 11) != 0))
             }
             return out
         }
